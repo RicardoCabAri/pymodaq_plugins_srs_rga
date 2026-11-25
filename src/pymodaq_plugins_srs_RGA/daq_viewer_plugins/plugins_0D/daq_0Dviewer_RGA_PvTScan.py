@@ -8,7 +8,7 @@ from pymodaq.control_modules.viewer_utility_classes import DAQ_Viewer_base, como
 from pymodaq.utils.data import DataFromPlugins
 
 from pymodaq_plugins_srs_RGA.hardware.wrapper import RGAWrapper
-from pymodaq_plugins_srs.utils import Config
+from pymodaq_plugins_srs_RGA.utils import Config
 config = Config()
 
 class DAQ_0DViewer_RGA_PvTScan(DAQ_Viewer_base):
@@ -32,111 +32,90 @@ class DAQ_0DViewer_RGA_PvTScan(DAQ_Viewer_base):
          
     # TODO add your particular attributes here if any
 
-    Example text:
-    Instrument plugin class for a 0D viewer: ion current / partial pressure vs time for a list of masses.
-
-    Plugin for the SRS RGA (RGA100/200/300) based on the manufacturer's `srsinst.rga` package.
-    Tested target: RGA300, PyMoDAQ 5.3.3.
-
-    Attributes:
-    -----------
-    controller: RGAWrapper
-        Python wrapper around srsinst.rga.RGA100
-    masses_to_measure: list of int
-        Validated list of masses to monitor
-
     """
-
     params = comon_parameters+[
         # {'title': 'COM:', 'name': 'com_port', 'type': 'list',
-        #  'limits': RGAWrapper.get_available_ports()},        
-        {'title': 'COM', 'name':  'com_port', 'type': 'list', 'limits': config['com_ports'], 'value':config['com_ports'][0]},     #Most suitable for pymodaq
-        {'title': 'Filament (mA):', 'name': 'filament', 'type': 'float', 'value': 0,
+        #  'limits': RGAWrapper.get_available_ports()},   
+        {'title': 'COM', 'name':  'com_port', 'type': 'list', 'limits': config['com_ports'], 'value':config['com_ports'][0]},     
+        {'title': 'Filament:', 'name': 'filament', 'type': 'float', 'value': 0,
          'default': 0, 'min': 0, 'max': 3.5,},        
-        {'title': 'CEM voltage (V):', 'name': 'cem', 'type': 'int', 'value': 0,
-         'default': 0, 'min': 0, 'max': 2290,},      
-        {'title': 'Scan Speed (0 slowest - 9 fastest):', 'name': 'scan_speed', 'type': 'int', 'value': 4,
-         'default': 4, 'min': 0, 'max': 9},
+        {'title': 'CEM:', 'name': 'cem', 'type': 'float', 'value': 0,
+         'default': 0, 'min': 0, 'max': 2000,},      
+        {'title': 'Scan Speed:', 'name': 'scan_speed', 'type': 'int', 'value': 0,
+         'default': 3, 'min': 0, 'max': 9,},
         {'title': 'Units:', 'name': 'units', 'type': 'list', 'limits': ['fA', 'torr']},
         {'title': 'Scan resolution (steps per amu):', 'name': 'scan_resolution', 'type': 'float', 'value': 0,
-         'default': 10, 'min': 10, 'max': 25,}, 
-        {'title': 'Masses to measure (amu):', 'name': 'masses_to_measure', 'type': 'str', 'value': '2, 18, 44'},      
+         'default': 10, 'min': 10, 'max': 25,}, # UH
+        {'title': 'Masses to measure:', 'name': 'masses_to_measure', 'type': 'str', 'value': '2, 18, 44',
+         'tip': 'Enter masses separated by commas (e.g. 2, 18, 44). Max mass: 300',},    # UH  
         ]
 
     def ini_attributes(self):
         self.controller: RGAWrapper = None
-        self.masses_to_measure = []
-        self._filament_warned = False
-
-    # ------------------------------------------------------------------ Support functions for the RGA
-    def _check_set_status(self, component, what):
-        """srsinst RGA set commands store a status byte in `last_set_status`; report it if not 0."""
-        status = getattr(component, 'last_set_status', 0)
-        if status:
-            self.emit_status(ThreadCommand('Update_Status',
-                                           [f'RGA reported error status {status} after setting {what}', 'log']))
-
-    def maximum_mass(self):
-        return self.controller.scan.get_max_mass()
-
-    def get_masses_to_measure(self):
-        """Parse the 'masses_to_measure' parameter: integers in [1, max_mass], no duplicates, order kept."""
-        text = self.settings.child('masses_to_measure').value()
-        try:
-            parsed = [int(m.strip()) for m in text.split(',') if m.strip()]
-        except ValueError:
-            self.emit_status(ThreadCommand(
-                'Update_Status', ['Masses to measure: enter integers separated by commas', 'log']))
-            return []
-        max_allowed = self.maximum_mass()
-        valid, discarded = [], []
-        for m in parsed:
-            if 1 <= m <= max_allowed and m not in valid:
-                valid.append(m)
-            elif not (1 <= m <= max_allowed):
-                discarded.append(m)
-        if discarded:
-            self.emit_status(ThreadCommand(
-                'Update_Status', [f'Masses discarded (valid range 1-{max_allowed}): {discarded}', 'log']))
-        return valid
-
-    def safety_filament_check(self):
-        """Warn (once per off-period) if the filament is off: the spectrum would only be noise."""
-        if self.controller.ionizer.emission_current == 0:
-            if not self._filament_warned:
-                self.emit_status(ThreadCommand('Update_Status', ['Warning: the filament is off.', 'log']))
-                self._filament_warned = True
-            return False
-        self._filament_warned = False
-        return True
-
-    # ------------------------------------------------------------------ 
 
     def commit_settings(self, param: Parameter):
-        """Apply the values in the detector settings"""
-        if self.controller is None:
-            return
-        name = param.name()
-        try:
-            if name == "filament":
-                self.controller.ionizer.emission_current = float(param.value())
-                self._check_set_status(self.controller.ionizer, 'emission current')
-            elif name == "cem":
-                self.controller.cem.voltage = int(param.value())
-                self._check_set_status(self.controller.cem, 'CEM voltage')
-            elif name == "scan_speed":
-                self.controller.scan.speed = int(param.value())
-            elif name == "masses_to_measure":
-                self.masses_to_measure = self.get_masses_to_measure()
-        except Exception as e:
-            self.emit_status(ThreadCommand('Update_Status', [f'Could not apply "{name}": {e}', 'log']))
-            
+        """Apply the consequences of a change of value in the detector settings
 
+        Parameters
+        ----------
+        param: Parameter
+            A given parameter (within detector_settings) whose value has been changed by the user
+        """
+        
+        if param.name() == "filament":
+           self.controller.ionizer.emission_current = param.value()  
+        elif param.name() == "cem":
+           self.controller.cem.voltage = param.value() 
+        elif param.name() == "scan_speed":
+           self.controller.scan.scan.speed = param.value()  
+        elif param.name() == "scan_resolution":
+           self.controller.scan.resolution = param.value() # UH
+        elif param.name() == "masses_to_measure":
+           if hasattr(self, 'controller') and self.controller is not None:               
+               self.masses_to_measure = self.get_masses_to_measure()  # Update the masses_to_measure attribute with the new value
+        elif param.name() == "units":
+            self.conversion_factor = self.get_conversion_factor()
+            
+            #    try:
+            #     raw_value = param.value()
+            #     parsed_masses = [int(m.strip()) for m in raw_value.split(',') if m.strip()]
+            #     max_allowed = 300
+            #     mass_list = [m for m in parsed_masses if m <= max_allowed]
+                
+            #     if len(mass_list) < len(parsed_masses):
+            #         discarded = [m for m in parsed_masses if m > max_allowed]
+            #         print(f"Warning: The following masses were discarded (Max {max_allowed}): {discarded}")
+
+            #     # self.controller.scan.masses_to_measure = mass_list
+            #    except ValueError:
+            #     print("Error: Please enter a valid list of numbers separated by commas.")
+    def get_conversion_factor(self):
+        self.selected_unit = self.settings.child('units').value()
+        if self.selected_unit == 'fA':
+            return 0.1
+        elif self.selected_unit == 'torr':
+            return self.controller.pressure.get_partial_pressure_sensitivity_in_torr()
+        else:
+            raise ValueError(f"Unsupported unit: {self.selected_unit}")
+
+    def get_masses_to_measure(self):
+        mass_list = []
+        try:
+            param_masses = self.settings.child('masses_to_measure').value()
+            parsed_masses = [int(m.strip()) for m in param_masses.split(',') if m.strip()]
+            max_allowed = 300
+            mass_list = [m for m in parsed_masses if m <= max_allowed]
+            
+            if len(mass_list) < len(parsed_masses):
+                discarded = [m for m in parsed_masses if m > max_allowed]
+                print(f"Warning: The following masses were discarded (Max {max_allowed}): {discarded}")        
+        except ValueError:
+                print("Error: Please enter a valid list of numbers separated by commas.")            
+
+        return mass_list
 
     def ini_detector(self, controller=None):
-        """
-        EDIT THE TEXT 
-        Detector communication initialization
+        """Detector communication initialization
 
         Parameters
         ----------
@@ -153,87 +132,72 @@ class DAQ_0DViewer_RGA_PvTScan(DAQ_Viewer_base):
         self.ini_detector_init(controller)  
         if self.is_master:
             self.controller = RGAWrapper(port=self.settings.child('com_port').value()) 
+            self.controller.filament.turn.on() 
+
+            # self.controller.open_communication() # call eventual methods
             initialized = self.controller.is_connected() 
         else:
             self.controller = controller
             initialized = True
 
-        if not initialized:
-            return 'RGA not connected', False
-
-        # Potential solution 
-        try:
-            self.controller.scan.speed = int(self.settings.child('scan_speed').value())
-            self.controller.ionizer.emission_current = float(self.settings.child('filament').value())
-            self.controller.cem.voltage = int(self.settings.child('cem').value())
-        except Exception as e:
-            self.emit_status(ThreadCommand('Update_Status', [f'Init settings error: {e}', 'log']))
-        #------------------------------------------
-        
-        self.masses_to_measure = self.get_masses_to_measure()
-        names = [f'{m} amu' for m in self.masses_to_measure]
-        self.dte_signal_temp.emit(DataToExport(
-            name='Scan pressure RGA',
-            data=[DataFromPlugins(name='Masses',
-                                  data=[np.array([0.]) for _ in names],
-                                  dim='Data0D', labels=names)]))
-
-        try:
-            model, serial, firmware = self.controller.check_id()
-            info = f'SRS {model} (S/N {serial}, fw {firmware})'
-        except Exception:
-            info = 'Scan pressure RGA'
+        self.dte_signal_temp.emit(DataToExport(name='PvT Scan RGA',
+                                               data=[DataFromPlugins(name='PvT',
+                                                                    data=[np.array([0]), np.array([0])], # UH
+                                                                    dim='Data0D',
+                                                                    labels=['P', 'T'])]))
+        self.masses_to_measure = self.get_masses_to_measure()  # Update the masses_to_measure attribute with the new value
+        self.conversion_factor = self.get_conversion_factor()  # Update the conversion factor based on the selected unit
+        info = "PvT Scan RGA"
         return info, initialized
 
     def close(self):
         """Terminate the communication protocol"""
-        if self.is_master and self.controller is not None:
-            try:
-                self.controller.filament.turn_off()
-                self.controller.cem.voltage = 0
-            except Exception as e:
-                self.emit_status(ThreadCommand('Update_Status', [f'Error while switching off: {e}', 'log']))
-            finally:
-                self.controller.disconnect()
-                self.controller = None
-
+        if self.is_master:
+              self.controller.disconnect()
 
     def grab_data(self, Naverage=1, **kwargs):
-        """Measure the selected masses (blocking) and emit one 0D point per mass."""
-        masses = self.masses_to_measure
-        if not masses:
-            self.emit_status(ThreadCommand('Update_Status', ['No valid masses to measure', 'log']))
-            return
-        unit = self.settings.child('units').value()
-        names = [f'{m} amu' for m in masses]
-        try:
-            self.safety_filament_check()
-            factor = self.controller.get_conversion_factor(unit)
-            raw = self.controller.scan.get_multiple_mass_scan(masses)
-            data_tot = np.asarray(raw, dtype=float) * factor  
-        except Exception as e:
-            self.emit_status(ThreadCommand('Update_Status', [f'Scan error: {type(e).__name__}: {e}', 'log']))
-            return
+        """Start a grab from the detector
 
-        # Emit status to check if it is working properly 
-        cem_v = self.controller.cem.voltage
-        gain = self.controller.cem.stored_gain
-        self.emit_status(ThreadCommand('Update_Status',
-            [f'factor={factor:.3e}, CEM={cem_v} V, stored_gain={gain}', 'log']))
-        #----------------------------------------------
+        Parameters
+        ----------
+        Naverage: int
+            Number of hardware averaging (if hardware averaging is possible, self.hardware_averaging should be set to
+            True in class preamble and you should code this implementation)
+        kwargs: dict
+            others optionals arguments
+        """
+        masses_of_choice = self.masses_to_measure
+        names = [f'Mass {mass} amu' for mass in masses_of_choice]
+        data_tot = self.controller.scan.get_multiple_mass_scan(masses_of_choice)
 
-        
-        self.dte_signal.emit(DataToExport(
-            name='PvT Scan RGA',
-            data=[DataFromPlugins(name=unit,
-                                  data=[np.array([v]) for v in data_tot],
-                                  dim='Data0D', labels=names)]))
+        # conversion_factor_fA = 0.1
+        # conversion_factor_torr = self.controller.pressure.get_partial_pressure_sensitivity_in_torr()
+        # selected_unit = self.settings.child('units').value()
+        # if selected_unit == 'fA':
+        #     conversion_factor = conversion_factor_fA
+        # elif selected_unit == 'torr':
+        #     conversion_factor = conversion_factor_torr
+            
+        data_tot *= self.conversion_factor
+        self.dte_signal.emit(DataToExport(name='PvT Scan RGA',
+                                          data=[DataFromPlugins(name=self.selected_unit, data=data_tot,
+                                                                dim='Data0D', labels=names)]))
 
 
+    def callback(self):
+        """optional asynchrone method called when the detector has finished its acquisition of data"""
+        data_tot = self.controller.your_method_to_get_data_from_buffer()
+        self.dte_signal.emit(DataToExport(name='PvT Scan RGA',
+                                          data=[DataFromPlugins(name='Callback', data=data_tot,
+                                                                dim='Data0D', labels=['dat0', 'data1'])]))
 
     def stop(self):
-        """The RGA scan is blocking and cannot be aborted: it ends by itself. The function is not implemented in the wraper"""
+        """Stop the current grab hardware wise if necessary"""
+        self.controller.stop()  
+        self.emit_status(ThreadCommand('Update_Status', ['Some info you want to log']))
         return ''
+
 
 if __name__ == '__main__':
     main(__file__)
+

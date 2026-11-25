@@ -28,24 +28,5 @@ class RGAWrapper(RGA100):
 
 # R = RGAWrapper("/dev/ttyUSB0")
 # R = RGAWrapper("/dev/srs_rga100")
+
 # R.disconnect()
-
-    def get_conversion_factor(self, unit):
-        """Factor that converts raw RGA data to the requested unit.
-
-        IMPORTANT: for 'torr' the factor depends on the *current* instrument state
-        (partial pressure sensitivity, CEM stored gain and whether the CEM HV is on:
-        factor = 1e-13 / SP / reduction [/ stored_gain if CEM voltage > 10 V]).
-        It must therefore be recomputed after the CEM is switched on/off, never cached
-        from initialization time.
-
-        Parameters
-        ----------
-        unit: str
-            'fA' or 'torr'
-        """
-        if unit == 'fA':
-            return 0.1
-        elif unit == 'torr':
-            return self.pressure.get_partial_pressure_sensitivity_in_torr()
-        raise ValueError(f"Unsupported unit: {unit}")
